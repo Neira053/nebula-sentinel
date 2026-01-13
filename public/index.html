@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>NEBULA SENTINEL | PRO GATEWAY</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <style>
+        body { margin: 0; background-color: #020617; color: #94a3b8; font-family: 'Space Grotesk', sans-serif; overflow: hidden; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .glass { background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.05); box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.8); }
+        .glow-text { text-shadow: 0 0 10px rgba(52, 211, 153, 0.5); }
+        .danger-glow { text-shadow: 0 0 15px rgba(239, 68, 68, 0.8); }
+        canvas { filter: contrast(1.1) brightness(1.1); }
+    </style>
+</head>
+<body>
+
+    <div class="absolute inset-0 z-10 p-8 flex flex-col justify-between pointer-events-none">
+        <div class="flex justify-between items-start">
+            <div class="glass p-6 rounded-2xl">
+                <div class="flex items-center gap-3">
+                    <div class="h-3 w-3 rounded-full bg-emerald-500 animate-pulse"></div>
+                    <h1 class="text-2xl font-bold tracking-tight text-white uppercase">Nebula <span class="text-emerald-500">Sentinel</span></h1>
+                </div>
+                <p class="text-[10px] mono opacity-50 mt-1">NODEJS / REDIS / LUA-ENGINE / WEBGL</p>
+                
+                <div class="mt-6 flex gap-3 pointer-events-auto">
+                    <button onclick="runAttack()" class="bg-white/5 hover:bg-white/10 text-white text-[10px] font-bold py-2 px-6 rounded-full border border-white/10 transition-all uppercase tracking-widest">Execute Stress Test</button>
+                    <button id="stressBtn" onclick="toggleStress()" class="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 text-[10px] font-bold py-2 px-6 rounded-full border border-emerald-500/20 transition-all uppercase tracking-widest">System Load Simulation</button>
+                </div>
+            </div>
+
+            <div class="glass p-6 rounded-2xl min-w-[300px]">
+                <div class="flex justify-between text-[10px] mono mb-2">
+                    <span>CPU_THREADS_ACTIVE</span>
+                    <span id="loadVal">12%</span>
+                </div>
+                <div class="w-full h-1 bg-white/5 rounded-full overflow-hidden">
+                    <div id="loadBar" class="h-full bg-emerald-500 transition-all duration-1000" style="width: 12%"></div>
+                </div>
+                <p class="text-[9px] mt-4 opacity-40 italic">INFRASTRUCTURE: DOCKER_CONTAINER_REDIS_01</p>
+            </div>
+        </div>
+
+        <div class="flex justify-between items-end">
+            <div class="glass p-5 rounded-2xl w-full max-w-md">
+                <div class="flex justify-between items-center mb-4">
+                    <span class="text-[10px] font-bold tracking-widest uppercase opacity-70">Traffic Analysis</span>
+                    <span class="text-[9px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded">LIVE_FEED</span>
+                </div>
+                <div id="logContainer" class="mono text-[10px] h-32 overflow-hidden flex flex-col-reverse gap-2"></div>
+            </div>
+
+            <div class="ml-8 glass p-8 rounded-2xl flex flex-col items-center justify-center min-w-[240px]">
+                <p class="text-[10px] tracking-[0.3em] uppercase opacity-50 mb-2">Threat Level</p>
+                <h2 id="stateDisplay" class="text-5xl font-bold glow-text text-emerald-400">NOMINAL</h2>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        
+        // --- PRO 3D ENGINE SETUP ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // CREATE A PARTICLE SPHERE (THE SENTINEL SHIELD)
+        const particlesGeometry = new THREE.SphereGeometry(2, 64, 64);
+        const particlesMaterial = new THREE.PointsMaterial({
+            size: 0.02,
+            color: 0x10b981,
+            transparent: true,
+            opacity: 0.8
+        });
+        const shield = new THREE.Points(particlesGeometry, particlesMaterial);
+        scene.add(shield);
+
+        // INNER GLOW CORE
+        const coreGeom = new THREE.IcosahedronGeometry(1.2, 2);
+        const coreMat = new THREE.MeshBasicMaterial({ color: 0x064e3b, wireframe: true, transparent: true, opacity: 0.3 });
+        const core = new THREE.Mesh(coreGeom, coreMat);
+        scene.add(core);
+
+        camera.position.z = 6;
+
+        // --- DATA INTERFACE ---
+        socket.on('traffic-event', (data) => {
+            const logs = document.getElementById('logContainer');
+            const state = document.getElementById('stateDisplay');
+            const loadBar = document.getElementById('loadBar');
+            const loadVal = document.getElementById('loadVal');
+
+            // Log Logic
+            const entry = document.createElement('div');
+            const isBlocked = data.status === 'BLOCKED';
+            entry.className = `p-2 rounded bg-white/5 border-l-2 ${isBlocked ? 'border-red-500 text-red-400' : 'border-emerald-500 text-emerald-400'}`;
+            entry.innerHTML = `<span class="opacity-50">[${new Date().toLocaleTimeString()}]</span> IP:${data.ip} <span class="float-right font-bold">${data.count}/${data.limit}</span>`;
+            logs.appendChild(entry);
+            if(logs.childNodes.length > 5) logs.removeChild(logs.firstChild);
+
+            // Visual State Updates
+            loadBar.style.width = data.load + "%";
+            loadVal.innerText = data.load + "%";
+
+            if (isBlocked) {
+                shield.material.color.setHex(0xef4444);
+                state.innerText = "CRITICAL";
+                state.className = "text-5xl font-bold danger-glow text-red-500";
+                shield.scale.set(1.2, 1.2, 1.2);
+            } else {
+                shield.material.color.setHex(0x10b981);
+                state.innerText = "NOMINAL";
+                state.className = "text-5xl font-bold glow-text text-emerald-400";
+            }
+        });
+
+        function runAttack() { for(let i=0; i<15; i++) fetch('/api/data'); }
+        async function toggleStress() { fetch('/simulate-stress'); }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            shield.rotation.y += 0.002;
+            core.rotation.y -= 0.005;
+            shield.scale.lerp(new THREE.Vector3(1, 1, 1), 0.05);
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
