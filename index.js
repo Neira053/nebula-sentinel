@@ -8,74 +8,82 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-// --- 1. REDIS CONFIGURATION ---
-const client = redis.createClient({ url: 'redis://127.0.0.1:6379' });
+// --- 1. REDIS CONFIGURATION (Updated for Cloud) ---
+// This checks if a cloud REDIS_URL exists; otherwise, it uses your local one.
+const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
+
+const client = redis.createClient({ 
+    url: REDIS_URL,
+    socket: {
+        // Essential for Upstash/Cloud connections to prevent timeouts
+        reconnectStrategy: retries => Math.min(retries * 50, 500)
+    }
+});
+
 client.on('error', (err) => console.log('❌ Redis Error:', err));
 
 app.use(express.static('public'));
 
-let simulationMode = false; // Demo toggle for Stress Mode
+let simulationMode = false; 
 
 async function startProject() {
     await client.connect();
     console.log("✅ NEBULA CORE: Redis Connected");
 
     // --- 2. SMART DYNAMIC RATE LIMITER ---
-    // ... (Previous imports and setup stay the same)
+    const rateLimiter = async (req, res, next) => {
+        // Fix for Cloud: Render/Netlify use 'x-forwarded-for' to show the real User IP
+        let userIp = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || "127.0.0.1";
+        
+        // Clean up IP formatting
+        if (userIp === '::1' || userIp.includes('127.0.0.1')) userIp = '127.0.0.1'; 
 
-const rateLimiter = async (req, res, next) => {
-    let userIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || "127.0.0.1";
-    if (userIp === '::1' || userIp.includes('127.0.0.1')) userIp = '127.0.0.1'; 
+        const limit = simulationMode ? 3 : 10;
+        const window = 60;
 
-    const limit = simulationMode ? 3 : 10;
-    const window = 60;
+        try {
+            const currentRequests = await client.incr(userIp);
+            if (currentRequests === 1) await client.expire(userIp, window);
 
-    try {
-        const currentRequests = await client.incr(userIp);
-        if (currentRequests === 1) await client.expire(userIp, window);
+            res.setHeader('X-RateLimit-Limit', limit);
+            res.setHeader('X-RateLimit-Remaining', Math.max(0, limit - currentRequests));
 
-        // PROFESSIONAL HEADERS (Add these to impress recruiters!)
-        res.setHeader('X-RateLimit-Limit', limit);
-        res.setHeader('X-RateLimit-Remaining', Math.max(0, limit - currentRequests));
+            const isBlocked = currentRequests > limit;
+            const status = isBlocked ? 'BLOCKED' : 'ALLOWED';
 
-        const isBlocked = currentRequests > limit;
-        const status = isBlocked ? 'BLOCKED' : 'ALLOWED';
-
-        io.emit('traffic-event', {
-            ip: userIp, status: status,
-            load: simulationMode ? 89.4 : 14.2,
-            count: currentRequests, limit: limit
-        });
-
-        if (isBlocked) {
-            return res.status(429).json({ 
-                error: "Too Many Requests", 
-                retry_after: "60s",
-                system_status: "Degraded Performance" 
+            io.emit('traffic-event', {
+                ip: userIp, status: status,
+                load: simulationMode ? 89.4 : 14.2,
+                count: currentRequests, limit: limit
             });
-        }
-        next();
-    } catch (err) { next(); }
-};
+
+            if (isBlocked) {
+                return res.status(429).json({ 
+                    error: "Too Many Requests", 
+                    retry_after: "60s",
+                    system_status: "Degraded Performance" 
+                });
+            }
+            next();
+        } catch (err) { next(); }
+    };
+
     // --- 3. ROUTES ---
-    
-    // The "Protected" API Route
     app.get('/api/data', rateLimiter, (req, res) => {
         res.json({ success: true, message: "Secure Data Accessed" });
     });
 
-    // Toggle for Demo Simulation
     app.get('/simulate-stress', (req, res) => {
         simulationMode = !simulationMode;
         console.log(`⚠️ STRESS SIMULATION: ${simulationMode ? 'ON' : 'OFF'}`);
         res.json({ stressed: simulationMode });
     });
 
-    const PORT = 3000;
+    // --- 4. PORT CONFIGURATION (Updated for Cloud) ---
+    // Render and Netlify provide a PORT variable. We must use it.
+    const PORT = process.env.PORT || 3000;
     server.listen(PORT, () => {
-        console.log(`\n🚀 NEBULA SENTINEL RUNNING`);
-        console.log(`📊 DASHBOARD: http://localhost:${PORT}`);
-        console.log(`📡 API TO TEST: http://localhost:${PORT}/api/data\n`);
+        console.log(`\n🚀 NEBULA SENTINEL RUNNING ON PORT ${PORT}`);
     });
 }
 
